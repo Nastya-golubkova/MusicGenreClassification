@@ -1,12 +1,3 @@
-"""Clean the Spotify CSV into one row per track with a single macro-genre.
-
-Leakage rules baked in here:
-- popularity is listener history, not an acoustic descriptor, so it is dropped;
-- track / album / artist names are not model features;
-- a track_id that maps to two different macro-genres is removed entirely,
-  because the same acoustic vector cannot have two multiclass labels.
-"""
-
 from __future__ import annotations
 
 import json
@@ -36,8 +27,6 @@ AUDIO_NUMERIC = [
 CATEGORICAL = ["key", "mode", "time_signature", "explicit"]
 REQUIRED_COLUMNS = ["track_id", "artists", "track_name", "track_genre", *AUDIO_NUMERIC, *CATEGORICAL]
 
-# Columns written to the modelling table. duration_min and the two ratios
-# are derived; popularity and names are absent on purpose.
 MODEL_NUMERIC = [
     *AUDIO_NUMERIC,
     "duration_min",
@@ -46,10 +35,8 @@ MODEL_NUMERIC = [
 ]
 OUTPUT_COLUMNS = ["track_id", "artist_group", "macro_genre", *MODEL_NUMERIC, *CATEGORICAL]
 
-
 def _first_artist(artists: str) -> str:
     return str(artists).split(";")[0].strip().lower()
-
 
 def _modal(series: pd.Series):
     modes = series.mode(dropna=True)
@@ -57,15 +44,13 @@ def _modal(series: pd.Series):
         return pd.NA
     return modes.iloc[0]
 
-
 def load_raw(path: Path = RAW_PATH) -> pd.DataFrame:
     frame = pd.read_parquet(path)
     unnamed = [column for column in frame.columns if str(column).startswith("Unnamed")]
     return frame.drop(columns=unnamed)
 
-
 def prepare(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
-    """Return the modelling table and a row-count report."""
+
     missing = [column for column in REQUIRED_COLUMNS if column not in raw.columns]
     if missing:
         raise ValueError(f"Raw file is missing columns: {missing}")
@@ -98,9 +83,6 @@ def prepare(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     report["n_conflict_rows"] = int(cleaned["track_id"].isin(conflict_ids).sum())
     cleaned = cleaned.loc[~cleaned["track_id"].isin(conflict_ids)].copy()
 
-    # macro_genre is constant inside a surviving track_id. Artists can differ
-    # only by spelling across duplicate rows, so the first value is enough.
-    # Numeric audio fields use the median in case near-duplicate rows disagree.
     aggregated = cleaned.groupby("track_id", as_index=False).agg(
         {
             "artists": "first",
@@ -134,7 +116,6 @@ def prepare(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     report["n_artist_groups"] = int(table["artist_group"].nunique())
     return table, report
 
-
 def prepare_and_save(
     raw_path: Path = RAW_PATH,
     processed_path: Path = PROCESSED_PATH,
@@ -148,7 +129,6 @@ def prepare_and_save(
     print(json.dumps(report, indent=2, ensure_ascii=False))
     print(f"Wrote {processed_path}")
     return table, report
-
 
 if __name__ == "__main__":
     prepare_and_save()

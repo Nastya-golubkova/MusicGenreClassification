@@ -1,11 +1,3 @@
-"""Download the Spotify tracks table as Parquet.
-
-The author uploaded a CSV, and Hugging Face also publishes an automatic
-Parquet conversion. That file is what the dataset viewer serves from the CDN.
-The CSV resolve URL is the same table, but it is much slower to fetch.
-No Hugging Face token is required: the dataset is public.
-"""
-
 from __future__ import annotations
 
 import os
@@ -21,9 +13,8 @@ PARQUET_URL = (
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RAW_PATH = PROJECT_ROOT / "data" / "raw" / "tracks.parquet"
 
-
 def download_dataset(destination: Path = RAW_PATH, url: str = PARQUET_URL) -> Path:
-    """Save the Parquet file if it is not already on disk. Returns the local path."""
+
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists() and destination.stat().st_size > 0:
         print(f"Already present: {destination} ({destination.stat().st_size} bytes)")
@@ -43,7 +34,6 @@ def download_dataset(destination: Path = RAW_PATH, url: str = PARQUET_URL) -> Pa
             out.write(chunk)
     print(f"Saved {destination} ({destination.stat().st_size} bytes)")
     return destination
-
 
 if __name__ == "__main__":
     download_dataset()

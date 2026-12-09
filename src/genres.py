@@ -1,12 +1,3 @@
-"""Subgenre -> macro-genre map for the Spotify tracks dataset.
-
-Every label in the raw file must appear either in MACRO_GENRES or in
-DROPPED_GENRES. prepare.py refuses to run if a label is missing, so a new
-export of the CSV cannot silently change the target.
-"""
-
-# Mood, activity, audience, or soundtrack labels. They are not macro-genres
-# and would smear class boundaries if folded into a neighbour.
 DROPPED_GENRES: frozenset[str] = frozenset(
     {
         "sad",
@@ -22,18 +13,15 @@ DROPPED_GENRES: frozenset[str] = frozenset(
         "disney",
         "anime",
         "pop-film",
-        # Playlist / texture tags, not a genre family.
+
         "groove",
         "guitar",
         "show-tunes",
     }
 )
 
-# j-rock is rock; the written plan omitted it, but the file contains it.
-# Geographic pop catalogues (k-pop, j-pop, cantopop, ...) stay in pop:
-# these 15 acoustic columns do not support a separate regional class.
 MACRO_GENRES: dict[str, str] = {
-    # rock_metal
+
     "rock": "rock_metal",
     "alt-rock": "rock_metal",
     "alternative": "rock_metal",
@@ -55,7 +43,7 @@ MACRO_GENRES: dict[str, str] = {
     "hardcore": "rock_metal",
     "industrial": "rock_metal",
     "goth": "rock_metal",
-    # electronic
+
     "edm": "electronic",
     "electro": "electronic",
     "electronic": "electronic",
@@ -78,7 +66,7 @@ MACRO_GENRES: dict[str, str] = {
     "garage": "electronic",
     "dub": "electronic",
     "j-dance": "electronic",
-    # pop, including regional pop catalogues
+
     "pop": "pop",
     "indie": "pop",
     "indie-pop": "pop",
@@ -96,17 +84,17 @@ MACRO_GENRES: dict[str, str] = {
     "spanish": "pop",
     "malay": "pop",
     "turkish": "pop",
-    # hiphop_soul
+
     "hip-hop": "hiphop_soul",
     "r-n-b": "hiphop_soul",
     "soul": "hiphop_soul",
     "funk": "hiphop_soul",
     "trip-hop": "hiphop_soul",
-    # jazz_blues
+
     "jazz": "jazz_blues",
     "blues": "jazz_blues",
     "gospel": "jazz_blues",
-    # folk_country
+
     "folk": "folk_country",
     "country": "folk_country",
     "bluegrass": "folk_country",
@@ -114,7 +102,7 @@ MACRO_GENRES: dict[str, str] = {
     "singer-songwriter": "folk_country",
     "songwriter": "folk_country",
     "acoustic": "folk_country",
-    # latin
+
     "latin": "latin",
     "latino": "latin",
     "salsa": "latin",
@@ -126,7 +114,7 @@ MACRO_GENRES: dict[str, str] = {
     "mpb": "latin",
     "tango": "latin",
     "reggaeton": "latin",
-    # world
+
     "world-music": "world",
     "afrobeat": "world",
     "indian": "world",
@@ -134,7 +122,7 @@ MACRO_GENRES: dict[str, str] = {
     "reggae": "world",
     "dancehall": "world",
     "ska": "world",
-    # classical
+
     "classical": "classical",
     "opera": "classical",
     "piano": "classical",
@@ -154,9 +142,8 @@ MACRO_ORDER: list[str] = [
     "classical",
 ]
 
-
 def macro_genre(subgenre: str) -> str | None:
-    """Return the macro label, or None when the subgenre is intentionally dropped."""
+
     if subgenre in DROPPED_GENRES:
         return None
     try:

@@ -1,9 +1,3 @@
-"""Follow-up checks on the acoustic-genre baseline.
-
-Same features and StratifiedGroupKFold-by-artist as the notebook.
-The metric is macro ROC-AUC. Writes tables under data/processed/.
-"""
-
 from __future__ import annotations
 
 import json
@@ -35,12 +29,10 @@ WORLD_SPLIT = {
     "afrobeat": "afrobeat",
 }
 
-
 def _frame(tracks: pd.DataFrame) -> pd.DataFrame:
     frame = tracks[NUMERIC + CATEGORICAL].copy()
     frame["explicit"] = frame["explicit"].astype(int)
     return frame
-
 
 def _preprocessor() -> ColumnTransformer:
     return ColumnTransformer(
@@ -53,7 +45,6 @@ def _preprocessor() -> ColumnTransformer:
             ),
         ]
     )
-
 
 def _forest() -> Pipeline:
     return Pipeline(
@@ -73,7 +64,6 @@ def _forest() -> Pipeline:
         ]
     )
 
-
 def _boosting() -> Pipeline:
     return Pipeline(
         steps=[
@@ -91,24 +81,20 @@ def _boosting() -> Pipeline:
         ]
     )
 
-
 def _aligned_proba(model: Pipeline, frame: pd.DataFrame, labels: list[str]) -> np.ndarray:
     proba = model.predict_proba(frame)
     classes = list(model.named_steps["model"].classes_)
     order = [classes.index(label) for label in labels]
     return proba[:, order]
 
-
 def _macro_auc(y_true: np.ndarray, proba: np.ndarray, labels: list[str]) -> float:
     y_bin = (y_true[:, None] == np.array(labels)[None, :]).astype(int)
     return float(roc_auc_score(y_bin, proba, average="macro"))
-
 
 def _per_class_auc(y_true: np.ndarray, proba: np.ndarray, labels: list[str]) -> dict[str, float]:
     y_bin = (y_true[:, None] == np.array(labels)[None, :]).astype(int)
     scores = roc_auc_score(y_bin, proba, average=None)
     return {label: float(score) for label, score in zip(labels, scores)}
-
 
 def cross_validate(tracks: pd.DataFrame, labels: list[str], builder) -> dict[str, float]:
     frame = _frame(tracks)
@@ -135,9 +121,8 @@ def cross_validate(tracks: pd.DataFrame, labels: list[str], builder) -> dict[str
         "per_class_mean": {label: float(per[label].mean()) for label in labels},
     }
 
-
 def pop_world_errors(tracks: pd.DataFrame) -> pd.DataFrame:
-    """Where fold 5 sends true pop and world rows."""
+
     labels = list(MACRO_ORDER)
     frame = _frame(tracks)
     y = tracks["macro_genre"].astype(str).to_numpy()
@@ -164,16 +149,14 @@ def pop_world_errors(tracks: pd.DataFrame) -> pd.DataFrame:
             )
     return pd.DataFrame(rows)
 
-
 def world_subgenre(raw_path: Path = RAW_PATH) -> pd.Series:
     raw = pd.read_parquet(raw_path, columns=["track_id", "track_genre"])
     world_labels = {sub for sub, macro in MACRO_GENRES.items() if macro == "world"}
     raw = raw.loc[raw["track_genre"].isin(world_labels)]
     return raw.groupby("track_id")["track_genre"].agg(lambda values: values.mode().iloc[0])
 
-
 def split_world(tracks: pd.DataFrame, subgenre: pd.Series) -> tuple[pd.DataFrame, dict]:
-    """Replace world with three acoustic families. Drop world-music and mixed families."""
+
     table = tracks.copy()
     is_world = table["macro_genre"].eq("world")
     mapped = table.loc[is_world, "track_id"].map(subgenre).map(WORLD_SPLIT)
@@ -182,8 +165,7 @@ def split_world(tracks: pd.DataFrame, subgenre: pd.Series) -> tuple[pd.DataFrame
         "n_world_music_dropped": int(mapped.isna().sum()),
     }
     table.loc[is_world, "macro_genre"] = mapped.to_numpy()
-    # A track whose raw subgenres fall in two families was collapsed to one mode
-    # above; mixed track_ids are those whose raw world rows span two split labels.
+
     raw = pd.read_parquet(RAW_PATH, columns=["track_id", "track_genre"])
     raw = raw.loc[raw["track_genre"].isin(WORLD_SPLIT)]
     raw["split"] = raw["track_genre"].map(WORLD_SPLIT)
@@ -198,7 +180,6 @@ def split_world(tracks: pd.DataFrame, subgenre: pd.Series) -> tuple[pd.DataFrame
         for label, count in table["macro_genre"].value_counts().sort_index().items()
     }
     return table, report
-
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -240,7 +221,6 @@ def main() -> None:
     }
     (OUT_DIR / "improvement_summary.json").write_text(json.dumps(summary, indent=2))
     print(f"Wrote {OUT_DIR / 'improvement_summary.json'}")
-
 
 if __name__ == "__main__":
     main()
