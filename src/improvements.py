@@ -7,7 +7,7 @@ from time import perf_counter
 
 import numpy as np
 import pandas as pd
-from sklearn.base import BaseEstimator, TransformerMixin, clone
+from sklearn.base import BaseEstimator, ClassifierMixin, TransformerMixin, clone
 from sklearn.compose import ColumnTransformer
 from sklearn.decomposition import PCA
 from sklearn.dummy import DummyClassifier
@@ -23,8 +23,9 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import GridSearchCV, StratifiedGroupKFold
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import LabelEncoder, OneHotEncoder, StandardScaler
 from sklearn.tree import DecisionTreeClassifier
+from sklearn.utils.class_weight import compute_sample_weight
 
 from src.genres import MACRO_GENRES, MACRO_ORDER
 from src.prepare import (
@@ -415,9 +416,6 @@ def model_comparison(tracks: pd.DataFrame, *, n_splits: int = 5, tune: bool = Fa
     this new experiment. The original _boosting() and its results are preserved.
     Tuning time is included in fit_seconds. OOF rows follow input row order.
     """
-    labels, splits = _analysis_splits(tracks, n_splits)
-    frame = _frame(tracks)
-    y = tracks["macro_genre"].astype(str).to_numpy()
     logistic = Pipeline([("preprocess", _preprocessor()),
                          ("model", LogisticRegression(class_weight="balanced", max_iter=1000, random_state=0))])
     boosting = _boosting().set_params(model__early_stopping=False)
@@ -426,6 +424,108 @@ def model_comparison(tracks: pd.DataFrame, *, n_splits: int = 5, tune: bool = Fa
         "random_forest": (_forest(), {"model__max_depth": [12, 16, None]}),
         "hist_gradient_boosting": (boosting, {"model__max_depth": [4, 6, 8]}),
     }
+    result = _evaluate_model_candidates(tracks, candidates, n_splits=n_splits,
+                                        tune=tune, inner_splits=inner_splits)
+    result["metadata"]["hgb_early_stopping"] = False
+    return result
+
+
+class _BalancedClassifier(ClassifierMixin, BaseEstimator):
+    """Encode genre labels and compute balanced weights on each fit's rows."""
+
+    def __init__(self, estimator):
+        self.estimator = estimator
+
+    def fit(self, X, y):
+        self.label_encoder_ = LabelEncoder().fit(y)
+        self.classes_ = self.label_encoder_.classes_
+        encoded = self.label_encoder_.transform(y)
+        weights = compute_sample_weight("balanced", encoded)
+        self.estimator_ = clone(self.estimator).fit(X, encoded, sample_weight=weights)
+        return self
+
+    def predict(self, X):
+        encoded = np.asarray(self.estimator_.predict(X), dtype=int).ravel()
+        return self.label_encoder_.inverse_transform(encoded)
+
+    def predict_proba(self, X):
+        return self.estimator_.predict_proba(X)
+
+
+def _balanced_candidate(estimator, grid: dict) -> tuple[Pipeline, dict]:
+    pipeline = Pipeline([("preprocess", _preprocessor().set_output(transform="pandas")),
+                         ("model", _BalancedClassifier(estimator))])
+    return pipeline, {f"model__estimator__{parameter}": values for parameter, values in grid.items()}
+
+
+def _mlp_spec(max_iter: int) -> tuple:
+    from sklearn.neural_network import MLPClassifier
+
+    return (
+        MLPClassifier(max_iter=max_iter, batch_size=256, tol=1e-3, n_iter_no_change=8,
+                      early_stopping=False, random_state=0),
+        {"hidden_layer_sizes": [(64,), (128,), (64, 32)]},
+    )
+
+
+def extended_model_comparison(tracks: pd.DataFrame, *, n_splits: int = 5,
+                              inner_splits: int = 3, threads: int = 4) -> dict:
+    """Tune CatBoost, LightGBM, XGBoost and an MLP on the original outer folds."""
+    from catboost import CatBoostClassifier
+    from lightgbm import LGBMClassifier
+    from threadpoolctl import threadpool_limits
+    from xgboost import XGBClassifier
+
+    estimators = {
+        "catboost": (
+            CatBoostClassifier(iterations=120, learning_rate=0.1, loss_function="MultiClass",
+                               thread_count=threads, random_seed=0, verbose=False,
+                               allow_writing_files=False),
+            {"depth": [4, 6, 8]},
+        ),
+        "lightgbm": (
+            LGBMClassifier(n_estimators=120, learning_rate=0.1, objective="multiclass",
+                           n_jobs=threads, random_state=0, verbosity=-1),
+            {"num_leaves": [15, 31, 63]},
+        ),
+        "xgboost": (
+            XGBClassifier(n_estimators=120, learning_rate=0.1, objective="multi:softprob",
+                          n_jobs=threads, random_state=0, tree_method="hist", verbosity=0),
+            {"max_depth": [4, 6, 8]},
+        ),
+        "mlp": _mlp_spec(100),
+    }
+    candidates = {name: _balanced_candidate(*spec) for name, spec in estimators.items()}
+    with threadpool_limits(limits=threads, user_api="blas"):
+        result = _evaluate_model_candidates(tracks, candidates, n_splits=n_splits,
+                                            tune=True, inner_splits=inner_splits)
+    result["metadata"]["estimator_versions"] = {
+        package: version(package) for package in ("catboost", "lightgbm", "xgboost", "scikit-learn")
+    }
+    result["metadata"]["threads"] = threads
+    return result
+
+
+def mlp_training_budget(tracks: pd.DataFrame, *, max_iter: int = 250, n_splits: int = 5,
+                        inner_splits: int = 3, threads: int = 4) -> dict:
+    """Re-tune the original MLP architectures with a larger epoch limit."""
+    from threadpoolctl import threadpool_limits
+
+    candidates = {f"mlp_{max_iter}": _balanced_candidate(*_mlp_spec(max_iter))}
+    with threadpool_limits(limits=threads, user_api="blas"):
+        result = _evaluate_model_candidates(tracks, candidates, n_splits=n_splits,
+                                            tune=True, inner_splits=inner_splits,
+                                            record_mlp_epochs=True)
+    result["metadata"].update(mlp_max_iter=max_iter, threads=threads)
+    return result
+
+
+def _evaluate_model_candidates(tracks: pd.DataFrame, candidates: dict, *,
+                               n_splits: int, tune: bool, inner_splits: int,
+                               record_mlp_epochs: bool = False) -> dict:
+    labels, splits = _analysis_splits(tracks, n_splits)
+    frame = _frame(tracks)
+    y = tracks["macro_genre"].astype(str).to_numpy()
     rows, params, oof_tables, reports, matrices = [], [], [], [], []
     predictions = {name: np.empty(len(tracks), dtype=object) for name in candidates}
     probabilities = {name: np.empty((len(tracks), len(labels))) for name in candidates}
@@ -455,6 +555,10 @@ def model_comparison(tracks: pd.DataFrame, *, n_splits: int = 5, tune: bool = Fa
             rows.append({"model": name, "fold": fold,
                          **_scores(y[test], predicted, proba, labels),
                          "fit_seconds": fit_seconds, "predict_seconds": predict_seconds})
+            if record_mlp_epochs:
+                mlp = model.named_steps["model"].estimator_
+                rows[-1]["epochs"] = int(mlp.n_iter_)
+                rows[-1]["final_training_loss"] = float(mlp.loss_)
             print(f"Models: fold {fold}/{n_splits}, {name}, Macro F1={rows[-1]['macro_f1']:.3f}", flush=True)
     for name in candidates:
         predicted, proba = predictions[name], probabilities[name]
@@ -482,8 +586,7 @@ def model_comparison(tracks: pd.DataFrame, *, n_splits: int = 5, tune: bool = Fa
             "metadata": {"n_tracks": len(tracks), "labels": labels, "n_splits": n_splits,
                          "tuned": tune, "inner_splits": inner_splits if tune else None,
                          "random_state": 0, "grouping": "first_artist_only",
-                         "features": NUMERIC + CATEGORICAL,
-                         "hgb_early_stopping": False}}
+                         "features": NUMERIC + CATEGORICAL}}
 
 
 def save_analysis(result: dict, directory: Path) -> None:
